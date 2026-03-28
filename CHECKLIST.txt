@@ -1,0 +1,552 @@
+# MVP-CHECKLIST.md
+Plataforma de Agendamento – Casa de Massagem (MVP)
+Arquitetura: NestJS + Prisma + PostgreSQL + Next.js (App Router) + (Mobile opcional)
+
+> Este checklist é um desdobramento operacional do **MVP-REQUIREMENTS.md** para execução por time de engenharia, separado por stack e seguindo o blueprint de arquitetura fornecido (módulos por feature; controller/service/repository; `common/` para integrações).
+
+---
+
+## 0) Convenções e premissas do MVP (para o time)
+- **Sem escopo de deploy/infra/setup** (ambientes, docker, pipelines, etc.) — fora do checklist.
+- **O cliente consegue agendar e pagar** (PIX e cartão; Apple Pay condicionado ao gateway).
+- **Disponibilidade é por profissional** e **preço é por profissional**.
+- **Anti-colisão**: não pode haver double booking para o mesmo profissional considerando duração + buffer.
+- **Multi-tenant**: somente se já estiver decidido. Caso contrário, estruturar código para permitir adicionar depois (ex.: `companyId` opcional).
+
+### Decisões confirmadas (produto)
+- **Pagamentos**: implementar módulo com `provider` plugável; iniciar com **mock provider** (fluxo completo) e deixar **Stripe provider** preparado para integração real quando as chaves estiverem disponíveis.
+- **Notificações**: canal do MVP = **e-mail via SMTP** (módulo `common/mail` reutilizável).
+- **Políticas**: cancelamento/reagendamento/no-show serão **configuráveis** via env/config (defaults conservadores).
+- **Profissional desativado**: **cancelar** bookings futuros e enviar e-mail ao cliente com a mensagem: `Nossa profissional X esta indisponivel para atende-la, Entre em contato com o whatsapp do numero X para reagendar.`
+
+---
+
+## 1) BACKEND (NestJS + Prisma)
+
+### 1.1 Estrutura base (padrão de pastas)
+- [x] `src/common/prisma/` com `PrismaModule` + `PrismaService`
+- [x] `src/common/auth/` (JWT, guards, roles decorators)
+- [x] `src/common/configs/` (ConfigModule, env schema)
+- [x] `src/common/http/` (filters, interceptors, pipes globais)
+- [x] `src/common/utils/` (helpers: datas, validações, masks, etc.)
+- [x] `src/common/mail/` (provider e interface; pode ser stub no MVP)
+- [x] `src/common/payments/` (abstração + provider; webhook utilities)
+- [x] `src/common/observability/` (logger estruturado + correlation-id)
+- [x] `src/modules/<feature>/controllers|services|repository|dtos|events|gateways`
+- [x] `apps/backend/.env.example` + `apps/backend/.env` atualizados
+- [x] `apps/backend/docs/postman.collection.json` (collection Postman para testes da API)
+
+---
+
+## 1.2 Modelagem (Prisma) — entidades e relações mínimas
+> Objetivo: suportar 100% das regras e jornadas.
+
+### 1.2.1 Usuários e permissões
+- [x] `User` (id, name, email?, phone?, passwordHash? ou provider auth, createdAt)
+- [x] `Role` (enum: ADMIN, PROFESSIONAL, CLIENT opcional)
+- [x] Relacionamento User ↔ Role(s) (ou role único no MVP)
+
+### 1.2.2 Profissionais (massoterapeutas)
+- [x] `Professional` (id, userId?, name, slug, bio?, avatarUrl?, isActive, createdAt)
+- [x] Campos públicos: especialidades/tags (string[] ou tabela relacional)
+- [x] Canal de contato: whatsappUrl/phone, instagramUrl, etc.
+
+### 1.2.3 Serviços (catálogo) + Serviços por Profissional (catálogo individual)
+- [x] `Service` (id, name, slug, description?, baseDurationMinutes?)
+- [x] `ProfessionalService` (id, professionalId, serviceId, isActive, priceCents, durationMinutes?, descriptionOverride?)
+- [x] Constraints:
+  - [x] unique (professionalId, serviceId)
+  - [x] priceCents > 0
+  - [x] durationMinutes > 0 (resolve por fallback para baseDuration)
+
+### 1.2.4 Disponibilidade e bloqueios
+- [x] `AvailabilityRule` (id, professionalId, weekday, startTime, endTime, isActive)
+- [x] `AvailabilityException` (id, professionalId, date, startTime?, endTime?, type: FULL_DAY_OFF | PARTIAL_BLOCK)
+- [x] `ManualBlock` (id, professionalId, startAt, endAt, reason?)
+- [x] Regras:
+  - [x] impedir intervalos inválidos (start < end)
+  - [x] impedir sobreposição “óbvia” (validação no service)
+
+### 1.2.5 Agendamento
+- [x] `Booking` (id, professionalId, serviceId, startAt, endAt, status, priceCents, currency, clientName, clientPhone, clientEmail?, notes?, createdAt)
+- [x] `BookingStatus` enum: PENDING, CONFIRMED, COMPLETED, CANCELED, NO_SHOW
+- [x] Campos úteis:
+  - [x] `cancelReason?`, `canceledBy?` (CLIENT|PROFESSIONAL|ADMIN), `canceledAt?`
+  - [x] `rescheduledFromBookingId?` (opcional)
+- [x] Índices:
+  - [x] (professionalId, startAt)
+  - [x] (status, startAt)
+
+### 1.2.6 Pagamentos
+- [x] `Payment` (id, bookingId, provider, providerPaymentId, method, status, amountCents, currency, createdAt, updatedAt)
+- [x] `PaymentStatus` enum: CREATED, PENDING, PAID, FAILED, EXPIRED, REFUNDED?
+- [x] `PaymentMethod` enum: PIX, CARD, APPLE_PAY (quando suportado)
+- [x] Idempotência:
+  - [x] `WebhookEvent` (provider, eventId, receivedAt) para evitar duplicidade
+
+### 1.2.7 Reviews (avaliações)
+- [x] `Review` (id, bookingId, professionalId, rating 1..5, comment?, createdAt)
+- [x] Constraint:
+  - [x] unique(bookingId) — 1 review por agendamento
+- [x] Regra:
+  - [x] só permitir review para booking COMPLETED
+
+### 1.2.8 Auditoria mínima
+- [x] `AuditLog` (id, actorUserId?, actorRole?, action, entityType, entityId, payloadJson?, createdAt)
+- [x] Cobrir ações críticas (ver B6)
+
+---
+
+## 1.3 Módulos backend (por feature)
+
+### 1.3.1 `auth/` — Autenticação e autorização
+**Pastas**: `modules/auth/controllers|services|dtos`
+- [x] JWT login (Admin/Professional)
+- [x] Guards + Roles decorator (`common/auth`)
+- [x] Cookies HttpOnly para web (admin-frontend / frontend) + Bearer para mobile (opcional)
+- [x] Endpoint de bootstrap (token) para criar ADMIN inicial (`POST /internal/bootstrap/admins`)
+- [x] Endpoints mínimos:
+  - [x] POST `/auth/login`
+  - [x] POST `/auth/logout`
+  - [x] GET `/auth/me`
+- [x] Validações DTO (class-validator)
+- [x] Erros padronizados (filters)
+
+### 1.3.2 `professionals/` — Profissionais (Admin + Público)
+**Pastas**: `modules/professionals/...`
+- [x] Público:
+  - [x] GET `/public/professionals` (somente ativos; suporta filtro por serviço/especialidade; paginação)
+  - [x] GET `/public/professionals/:slug` (perfil público + serviços ativos + reviews + média)
+- [x] Admin:
+  - [x] POST `/admin/professionals`
+  - [x] PATCH `/admin/professionals/:id`
+  - [x] PATCH `/admin/professionals/:id/activate`
+  - [x] PATCH `/admin/professionals/:id/deactivate`
+  - [x] POST `/admin/professionals/:id/account` (criar conta PROFESSIONAL e vincular ao perfil)
+- [x] Regras:
+  - [x] inativo não aparece no público
+  - [x] inativo bloqueia novos bookings
+- [x] Auditoria:
+  - [x] logar create/update/activate/deactivate
+
+### 1.3.3 `services/` — Catálogo global de serviços (SEO + base)
+**Pastas**: `modules/services/...`
+- [x] Público:
+  - [x] GET `/public/services` (lista para landing/SEO)
+  - [x] GET `/public/services/:slug` (detalhe)
+- [x] Admin:
+- [x] GET `/admin/services` (lista com filtros)
+- [x] GET `/admin/services/:id`
+  - [x] POST `/admin/services`
+  - [x] PATCH `/admin/services/:id`
+  - [x] (Opcional) DELETE (preferir soft delete via `isActive`)
+- [x] Regras:
+  - [x] slug único
+  - [x] baseDurationMinutes default para fallback
+
+### 1.3.4 `professional-services/` — Catálogo individual (preço por profissional)
+**Pastas**: `modules/professional-services/...`
+- [x] Professional/Admin:
+- [x] GET `/professionals/me/services` (profissional)
+- [x] POST `/professionals/me/services` (associar serviço + preço + duração override)
+- [x] PATCH `/professionals/me/services/:id` (alterar preço/duração/ativo)
+  - [x] Admin equivalente para gerenciar por profissional específico (se necessário)
+- [x] Público/Cliente:
+  - [x] GET `/public/professionals/:slug/services` (somente ativos)
+- [x] Regras:
+  - [x] preço exibido/cobrado é do ProfessionalService
+  - [x] desativado não aparece
+- [x] Auditoria:
+  - [x] logar mudança de preço e ativações
+
+### 1.3.5 `availability/` — Disponibilidade, exceções e bloqueios
+**Pastas**: `modules/availability/...`
+- [x] Professional:
+  - [x] GET `/professionals/me/availability`
+  - [x] POST `/professionals/me/availability/rules`
+  - [x] PATCH `/professionals/me/availability/rules/:id`
+  - [x] POST `/professionals/me/availability/exceptions`
+  - [x] POST `/professionals/me/availability/blocks`
+  - [x] DELETE `/professionals/me/availability/blocks/:id`
+- [x] Regras:
+  - [x] validações de intervalos e não sobreposição
+  - [x] exceções full-day e parcial
+- [x] Auditoria:
+  - [x] logar criação/edição/remover
+
+### 1.3.6 `booking/` — Motor de horários + criação e gestão do agendamento
+**Pastas**: `modules/booking/...`
+
+#### A) Motor de slots (core)
+- [x] GET `/public/booking/slots?professionalSlug=&serviceId=&date=` (ou range)
+- [x] Algoritmo:
+  - [x] pegar duração: override → base → default
+  - [x] aplicar buffer (global ou por profissional)
+  - [x] construir janelas por regras semanais
+  - [x] subtrair exceções e manual blocks
+  - [x] subtrair bookings existentes (considerando buffer)
+  - [x] retornar slots discretos (ex.: de 15 em 15 min) ou por “gaps” (definir padrão)
+- [x] Requisitos:
+  - [x] slots nunca retornam intervalos inválidos
+  - [x] timezone consistente
+
+#### B) Criação do booking (cliente)
+- [x] POST `/public/bookings`
+  - payload: professionalSlug/id, professionalServiceId (ou serviceId + pro), startAt, clientName, phone, email?, notes?
+- [x] Ao criar:
+  - [x] validar que slot está disponível (recalcular no servidor)
+  - [x] criar Booking status = PENDING
+  - [x] persistir endAt calculado
+  - [x] registrar priceCents (snapshot)
+- [x] Anti-colisão:
+  - [x] usar transação + checagem de conflito
+  - [x] (Recomendado) constraint por intervalo via lógica no repo
+
+#### C) Gestão do booking (cliente)
+- [x] GET `/client/bookings` (meus agendamentos; método de auth a definir)
+- [x] GET `/client/bookings/:id`
+- [x] POST `/client/bookings/:id/cancel`
+- [x] POST `/client/bookings/:id/reschedule` (recebe novo startAt)
+- [x] Políticas:
+  - [x] validar janela de cancelamento/reagendamento
+  - [x] bloquear e retornar motivo claro
+- [x] Notificações:
+  - [x] enviar em confirm/cancel/reschedule (ver notifications)
+
+#### D) Gestão do booking (profissional/admin)
+- [x] GET `/professionals/me/bookings?range=` (agenda)
+- [x] PATCH `/professionals/me/bookings/:id/status` (CONFIRMED não manual; COMPLETED/NO_SHOW permitido conforme regra)
+- [x] Admin:
+  - [x] GET `/admin/bookings?filters`
+  - [x] PATCH status (com auditoria)
+
+### 1.3.7 `payments/` — Checkout + Webhooks
+**Pastas**: `modules/payments/...` + `common/payments/...`
+
+#### A) Abstração em `common/payments`
+- [x] Interface `PaymentsProvider`:
+  - [x] `createPayment({bookingId, amount, method, ...})`
+  - [x] `parseWebhook(req)` (validação assinatura)
+  - [x] `mapStatus(providerPayload)` → PaymentStatus
+- [x] Implementação provider (ex.: Stripe ou outro) isolada aqui
+
+#### B) Endpoints
+- [x] POST `/public/payments/create` (gera pagamento para booking PENDING)
+- [x] POST `/webhooks/payments/:provider` (recebe webhook do gateway)
+  - [x] valida assinatura
+  - [x] idempotência (eventId)
+  - [x] atualiza Payment + Booking
+- [x] GET `/public/payments/:bookingId` (status/infos para UI)
+
+#### C) Regras
+- [x] Booking só vai para CONFIRMED quando PaymentStatus = PAID
+- [x] Se payment falhar/expirar: manter PENDING (ou mover para CANCELED/EXPIRED conforme decisão)
+- [x] PIX: retornar QR/CopyPaste (quando provider suportar)
+- [x] Apple Pay: somente quando provider e device suportarem
+
+### 1.3.8 `reviews/` — Avaliações pós-atendimento
+**Pastas**: `modules/reviews/...`
+- [x] POST `/client/reviews` (rating, comment?, bookingId)
+  - [x] valida booking COMPLETED
+  - [x] unique bookingId
+- [x] GET `/public/professionals/:slug/reviews` (paginação)
+- [x] GET `/public/professionals/:slug/rating-summary` (média e contagem)
+- [x] Auditoria:
+  - [x] logar criação (opcional)
+
+### 1.3.9 `notifications/` — Confirmações e lembretes (mínimo)
+**Pastas**: `modules/notifications/...` + `common/mail/...` (ou canal escolhido)
+- [x] Definir canal MVP:
+  - [x] Email (recomendado para início) OU WhatsApp provider
+- [x] Disparos mínimos:
+  - [x] Booking CONFIRMED → cliente + profissional
+  - [x] Booking CANCELED/RESCHEDULED → cliente + profissional
+- [x] Templates:
+  - [x] título + corpo com data/hora, serviço, profissional, políticas
+- [x] Resiliência:
+  - [x] falha de envio não quebra fluxo; registrar erro e seguir
+
+### 1.3.10 `audit/` — Auditoria (consulta mínima)
+**Pastas**: `modules/audit/...`
+- [x] Admin:
+  - [x] GET `/admin/audit?filters` (data, actor, action, entityType)
+- [x] Registrar audit logs:
+  - [x] create/update professional
+  - [x] activate/deactivate professional
+  - [x] change price/duration (professional-service)
+  - [x] changes in availability/blocks
+  - [x] booking cancel/reschedule/status updates
+  - [x] payment webhook status changes (opcional)
+
+---
+
+## 1.4 Padrões de implementação backend (obrigatório no MVP)
+
+### 1.4.1 DTOs e validação
+- [x] `ValidationPipe` global com `whitelist: true`, `transform: true`
+- [x] DTOs por endpoint com `class-validator`
+- [x] Normalização de telefone (remover caracteres)
+
+### 1.4.2 Erros e respostas
+- [x] Exception filter global padronizando payload (code, message, details)
+- [x] Mensagens de política (cancel/reschedule) retornam motivo claro para UI
+
+### 1.4.3 Transações e anti-colisão
+- [x] Booking create/reschedule sempre em transação
+- [x] Check de conflito antes de persistir
+- [x] No repo: função `findConflicts(professionalId, startAt, endAt)`
+
+### 1.4.4 Segurança
+- [x] Guards por role
+- [x] Sanitização de logs (não logar dados sensíveis)
+- [x] Rate limiting (opcional, mas recomendado para endpoints públicos)
+
+---
+
+## 2) FRONTEND WEB (Next.js) — 2 apps
+> Considerando estrutura: `apps/admin-frontend/` e `apps/frontend/` (cliente + landing/seo).
+> Se optar por separar landing em `apps/frontend/` como rotas públicas, manter o padrão modular.
+
+---
+
+# 2.1 apps/frontend (Landing + Cliente)
+
+## 2.1.1 Base do projeto e padrões
+- [x] Next.js App Router + TS
+- [x] `src/modules/<feature>` + `src/shared`
+- [x] Shadcn/UI base: Button, Input, Card, Modal, Accordion, Toast
+- [x] React Query: setup QueryClient + error boundary + retry controlado
+- [x] Client HTTP: `src/shared/lib/http` (fetch wrapper + interceptors)
+
+## 2.1.2 Landing / SEO
+### L1 Home institucional com CTA
+- [x] Rota `/` com seções: hero, diferenciais, prova social (reviews), CTA
+- [x] CTA redireciona para `/agendar` ou `/profissionais`
+- [x] Estado sem reviews (placeholder elegante)
+
+### L2 CTA “Quero ser massoterapeuta” (form token + copiar link)
+- [x] Botão CTA visível
+- [x] Página `/parceiros?token=...` com formulário
+- [x] Botão “Copiar link” do formulário
+- [x] Validação de token no backend (se necessário) ou no frontend (apenas UI)
+
+### L3 Páginas de serviço (SEO)
+- [x] `/servicos` lista
+- [x] `/servicos/[slug]` detalhe com CTA para iniciar agendamento
+- [x] Head/metadata por página
+
+### L4 Catálogo público de profissionais com deep link
+- [x] `/profissionais` lista com filtro por serviço
+- [x] `/profissionais/[slug]` perfil público
+- [x] Deep link suportado por slug e por query param (campanhas)
+
+### L5 Sobre
+- [x] `/sobre` conteúdo + CTA
+
+### L6 Contato/Local
+- [x] `/contato` com links WhatsApp/Instagram e dados
+
+### L7 FAQ/Políticas
+- [x] `/faq` com Accordion
+- [x] `/politicas` exibindo regras (cancel/reschedule/no-show) alinhadas ao backend
+
+### L8 UI consistente
+- [x] Layout (Header/Footer), tema e tokens base
+- [x] Componentes reutilizáveis no `shared/components`
+
+### L9 SEO local básico
+- [x] title/meta/og nos routes principais
+- [x] sitemap/robots quando aplicável (MVP simples)
+
+### L10 Analytics (GA/Pixel) eventos
+- [x] Disparar eventos:
+  - [x] CTA principal
+  - [x] Clique WhatsApp/Instagram
+  - [x] Início agendamento
+  - [x] Pagamento aprovado
+- [x] Camada: `src/shared/lib/analytics`
+
+## 2.1.3 Plataforma do Cliente (catálogo + agendamento + área do cliente)
+
+### C1 Catálogo com filtros
+- [x] Página `/agendar` ou `/explorar`:
+  - [x] listagem de profissionais e/ou serviços
+  - [x] filtro por serviço
+  - [x] estados: loading, vazio, erro
+
+### C2 Serviços por profissional (preço individual)
+- [x] No perfil do profissional, exibir tabela/cards:
+  - [x] nome, duração, preço, descrição
+  - [x] botão “Selecionar” inicia passo de horários
+
+### C3 Seleção de data/horário (slots reais)
+- [x] Componente de calendário + lista de horários
+- [x] Busca de slots via endpoint backend (por data/range)
+- [x] UX:
+  - [x] dias sem horário com estado vazio
+  - [x] feedback de “carregando” ao trocar data
+
+### C5 Formulário de dados do cliente
+- [x] Tela “Confirmar agendamento”
+- [x] Campos: nome, telefone, email opcional, observações
+- [x] Aceite políticas (checkbox)
+- [x] Validação local (zod opcional) + mensagens claras
+
+### C6 Checkout e pagamento (PIX / cartão / Apple Pay)
+- [x] Tela de checkout:
+  - [x] resumo do agendamento (serviço, profissional, data/hora, preço)
+  - [x] métodos disponíveis retornados pelo backend/provider
+- [x] PIX:
+  - [x] exibir QR
+  - [x] botão “copiar código PIX”
+  - [x] polling de status do pagamento (até confirmação) ou websocket (opcional)
+- [x] Cartão:
+  - [x] formulário provider (ex.: Stripe Elements) dentro de componente isolado
+- [x] Apple Pay:
+  - [x] aparecer apenas quando provider e ambiente suportarem
+
+### C7 Área do cliente (meus agendamentos)
+- [x] Página `/meus-agendamentos`
+- [x] Exibir “Próximos” e “Histórico”
+- [x] Detalhe `/meus-agendamentos/[id]`:
+  - [x] status, pagamento, dados
+  - [x] ações: cancelar / reagendar (quando permitido)
+- [x] Autenticação do cliente:
+  - [x] Implementar estratégia definida (token/magic link ou login)
+  - [x] Estado “não autenticado” com instrução
+
+### C4 Perfil do profissional com reviews + contato
+- [x] Reviews listadas com paginação
+- [x] Média e total (quando disponível)
+- [x] Botão WhatsApp para dúvidas
+
+### C8 Avaliações pós-atendimento
+- [x] Na área do cliente, para booking COMPLETED:
+  - [x] CTA “Avaliar atendimento”
+  - [x] modal ou página `/avaliar/[bookingId]`
+  - [x] rating 1..5 e comentário opcional
+- [x] Enviar para backend e mostrar sucesso
+
+---
+
+# 2.2 apps/admin-frontend (Admin + Profissional)
+> Pode ser um único painel com permissão por role.
+
+## 2.2.1 Base e autenticação
+- [x] Tela `/login`
+- [x] Sessão via cookies HttpOnly (recomendado)
+- [x] Guard de rotas (server components + middleware) ou client guard
+- [x] Layout com navegação por módulos (Admin vs Profissional)
+
+## 2.2.2 Admin — Gestão de profissionais
+- [x] Tela `/admin/profissionais`
+  - [x] lista, busca, filtros (ativo/inativo)
+- [x] Tela `/admin/profissionais/novo` (criar)
+- [x] Tela `/admin/profissionais/[id]` (editar)
+- [x] Ações:
+  - [x] ativar/inativar
+  - [x] editar dados públicos
+- [x] Configurar serviços e preços do profissional (dentro de `/admin/profissionais/[id]`)
+- [ ] (Opcional MVP) upload de avatar (se usar storage) — senão usar URL
+
+## 2.2.2b Admin — Catálogo global de serviços
+- [x] Tela `/admin/servicos`
+  - [x] lista, busca, filtros (ativo/inativo)
+- [x] Tela `/admin/servicos/novo` (criar)
+- [x] Tela `/admin/servicos/[id]` (editar)
+- [x] Ações:
+  - [x] criar/editar
+  - [x] desativar (soft delete via `isActive=false`)
+
+## 2.2.3 Profissional — Agenda (dia/semana)
+- [x] Tela `/profissional/agenda`
+  - [x] visão dia e semana
+  - [x] cards por status (pendente/confirmado/concluído/cancelado/no-show)
+  - [x] filtro por período e status
+- [x] Ações no booking:
+  - [x] marcar COMPLETED
+  - [x] marcar NO_SHOW (se permitido)
+  - [x] cancelar (somente se política/admin permitir)
+
+## 2.2.4 Profissional — Disponibilidade
+- [x] Tela `/profissional/disponibilidade`
+  - [x] regras semanais (CRUD)
+  - [x] exceções/folgas (CRUD)
+  - [x] bloqueios manuais (CRUD)
+- [x] Validação de sobreposição no UI (pré-check) + validação final no backend
+
+## 2.2.5 Profissional — Serviços e preços
+- [x] Tela `/profissional/servicos`
+  - [x] listar serviços disponíveis no catálogo global
+  - [x] ativar/desativar por serviço
+  - [x] editar preço, duração override, descrição
+- [x] UX:
+  - [x] feedback imediato (toast)
+  - [x] confirmação ao desativar
+
+## 2.2.6 Admin — Auditoria mínima
+- [x] Tela `/admin/auditoria`
+  - [x] tabela de eventos com filtros
+  - [x] detalhe de payload (quando aplicável)
+
+---
+
+## 4) INTEGRAÇÕES (detalhadas, por camada `common/`)
+
+### 4.1 Payments (obrigatório)
+- [x] `common/payments` com interface e provider isolado
+- [x] Webhook idempotente (WebhookEvent)
+- [x] Suporte a métodos:
+  - [x] PIX (QR + copia e cola)
+  - [x] Cartão
+  - [x] Apple Pay (condicional)
+- [x] Frontend:
+  - [x] componentes isolados por método (ex.: `PixCheckout`, `CardCheckout`, `ApplePayCheckout`)
+- [x] Eventos analytics: “payment_approved”
+
+### 4.2 Mail / Notificações (mínimo)
+- [x] `common/mail` com provider (ou stub)
+- [x] Templates básicos (confirmed/canceled/rescheduled)
+- [x] Disparo no backend (service do booking/payments)
+- [ ] (Opcional) agendar lembrete — somente se já existir infraestrutura de jobs; caso contrário, fora do MVP
+
+### 4.3 Analytics (frontend)
+- [x] Wrapper `shared/lib/analytics`
+- [x] Eventos: cta_click, contact_click, start_booking, payment_success
+
+---
+
+## 5) QA / CRITÉRIOS DE PRONTO (DoD do MVP)
+
+### 5.1 Testes (mínimo)
+- [ ] Backend:
+  - [ ] testes de service para motor de slots (casos: regra semanal, folga, bloqueio, conflito, buffer)
+  - [ ] teste de transação anti-colisão (ao menos 1 caso)
+  - [ ] testes para políticas cancel/reschedule (casos dentro/fora janela)
+- [ ] Frontend:
+  - [ ] smoke tests manuais documentados (roteiro abaixo)
+
+### 5.2 Roteiro de smoke test (manual)
+- [ ] Admin cria profissional ativo
+- [ ] Admin cria serviço global
+- [ ] Profissional ativa serviço e define preço
+- [ ] Profissional define disponibilidade (ex.: seg–sex 09:00–18:00)
+- [ ] Cliente abre landing → catálogo → perfil → escolhe serviço → escolhe horário
+- [ ] Cliente cria booking e paga (PIX ou cartão)
+- [ ] Booking vira CONFIRMED e aparece na agenda do profissional
+- [ ] Cliente acessa “Meus agendamentos” e visualiza booking confirmado
+- [ ] Profissional marca COMPLETED
+- [ ] Cliente avalia (review) e review aparece no perfil do profissional e prova social
+
+---
+
+## 6) Pendências obrigatórias de decisão (bloqueiam finalizar)
+> Se não estiver definido, implementar com defaults configuráveis, mas registrar como “decisão”.
+
+- [ ] Gateway escolhido (define Apple Pay e forma de checkout)
+- [ ] Canal de notificação no MVP (email vs WhatsApp)
+- [ ] Políticas finais: cancel/reagendar/no-show (valores)
+- [ ] Modelo de autenticação do cliente (token/magic link vs login)
+- [ ] Regra ao desativar profissional com bookings futuros (manter/cancelar/realocar)
+
+---

@@ -1,0 +1,853 @@
+{
+  "info": {
+    "_postman_id": "5c8d5b08-8ff6-4f4a-b8f6-12a3c3a9d1f2",
+    "name": "Clinica Massoterapeuta - API (MVP)",
+    "description": "Collection para testar a API do MVP.\n\nComo usar (fluxo rápido):\n1) Ajuste as variáveis da Collection (aba Variables): `baseUrl`, `adminEmail/adminPassword` e (opcional) `professionalEmail/professionalPassword`.\n2) Faça login em `Auth/Admin Login` (salva `adminAccessToken`).\n3) Rode `Admin/Create Service` -> salva `serviceId`.\n4) Rode `Admin/Create Professional` -> salva `professionalId` e `professionalSlug`.\n5) Rode `Admin/Create ProfessionalService` -> salva `professionalServiceId`.\n6) Rode `Professional/Availability/Create Rule` (ex.: weekday=1, 09:00-18:00).\n7) Rode `Public/Booking Slots` -> salva `bookingStartAt`.\n8) Rode `Public/Create Booking` -> salva `bookingId`.\n9) Rode `Public/Create Payment` -> salva `providerPaymentId`.\n10) Rode `Webhooks/Mock Payment PAID` (ou Stripe webhook quando integrar) -> booking deve ir para CONFIRMED.\n\nCliente (sem login):\n- Use `Public/Client Magic Link (email)` para enviar o link de acesso. Pegue o token no SMTP e cole em `clientAccessToken`.\n- Então use `Client/Bookings List`.\n\nObs:\n- Endpoints admin/professional exigem que existam usuários no banco com email/senha e role adequada (ADMIN/PROFESSIONAL), e que o profissional esteja ligado ao userId quando necessário.\n- Default do backend: `PORT=3000`.\n",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000", "type": "string" },
+    { "key": "timezone", "value": "America/Sao_Paulo", "type": "string" },
+    { "key": "adminEmail", "value": "admin@example.com", "type": "string" },
+    { "key": "adminPassword", "value": "123456", "type": "string" },
+    { "key": "adminAccessToken", "value": "", "type": "string" },
+    { "key": "bootstrapToken", "value": "", "type": "string" },
+    { "key": "professionalEmail", "value": "pro@example.com", "type": "string" },
+    { "key": "professionalPassword", "value": "123456", "type": "string" },
+    { "key": "professionalAccessToken", "value": "", "type": "string" },
+    { "key": "clientEmail", "value": "cliente@example.com", "type": "string" },
+    { "key": "clientPhone", "value": "+5511999999999", "type": "string" },
+    { "key": "clientAccessToken", "value": "", "type": "string" },
+    { "key": "serviceId", "value": "", "type": "string" },
+    { "key": "serviceSlug", "value": "", "type": "string" },
+    { "key": "professionalId", "value": "", "type": "string" },
+    { "key": "professionalSlug", "value": "", "type": "string" },
+    { "key": "professionalServiceId", "value": "", "type": "string" },
+    { "key": "availabilityRuleId", "value": "", "type": "string" },
+    { "key": "availabilityExceptionId", "value": "", "type": "string" },
+    { "key": "manualBlockId", "value": "", "type": "string" },
+    { "key": "bookingDate", "value": "", "type": "string" },
+    { "key": "bookingStartAt", "value": "", "type": "string" },
+    { "key": "bookingId", "value": "", "type": "string" },
+    { "key": "providerPaymentId", "value": "", "type": "string" },
+    { "key": "blockEndAt", "value": "", "type": "string" },
+    { "key": "proRangeStartAt", "value": "", "type": "string" },
+    { "key": "proRangeEndAt", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "GET / (Hello)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/", "host": ["{{baseUrl}}"], "path": [""] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Bootstrap (Danger)",
+      "item": [
+        {
+          "name": "Create Admin (bootstrap token)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-bootstrap-token", "value": "{{bootstrapToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Admin Bootstrap\",\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/internal/bootstrap/admins",
+              "host": ["{{baseUrl}}"],
+              "path": ["internal", "bootstrap", "admins"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Admin Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "  const json = pm.response.json();",
+                  "  if (json && json.accessToken) {",
+                  "    pm.collectionVariables.set('adminAccessToken', json.accessToken);",
+                  "  }",
+                  "} catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "Professional Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "  const json = pm.response.json();",
+                  "  if (json && json.accessToken) {",
+                  "    pm.collectionVariables.set('professionalAccessToken', json.accessToken);",
+                  "  }",
+                  "} catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{professionalEmail}}\",\n  \"password\": \"{{professionalPassword}}\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "GET /auth/me",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/auth/me", "host": ["{{baseUrl}}"], "path": ["auth", "me"] }
+          }
+        },
+        {
+          "name": "POST /auth/logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/auth/logout", "host": ["{{baseUrl}}"], "path": ["auth", "logout"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Public",
+      "item": [
+        {
+          "name": "Services List",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/public/services?page=1&pageSize=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["public", "services"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "pageSize", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Service Get (by slug)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/public/services/{{serviceSlug}}", "host": ["{{baseUrl}}"], "path": ["public", "services", "{{serviceSlug}}"] }
+          }
+        },
+        {
+          "name": "Professionals List",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/public/professionals?page=1&pageSize=20&serviceId={{serviceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["public", "professionals"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "pageSize", "value": "20" },
+                { "key": "serviceId", "value": "{{serviceId}}" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Professional Get (by slug)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/public/professionals/{{professionalSlug}}", "host": ["{{baseUrl}}"], "path": ["public", "professionals", "{{professionalSlug}}"] }
+          }
+        },
+        {
+          "name": "Professional Services (by slug)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/public/professionals/{{professionalSlug}}/services", "host": ["{{baseUrl}}"], "path": ["public", "professionals", "{{professionalSlug}}", "services"] }
+          }
+        },
+        {
+          "name": "Booking Slots",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('bookingDate')) {",
+                  "  const d = new Date(Date.now() + 24*60*60*1000);",
+                  "  const yyyy = d.getFullYear();",
+                  "  const mm = String(d.getMonth()+1).padStart(2,'0');",
+                  "  const dd = String(d.getDate()).padStart(2,'0');",
+                  "  pm.collectionVariables.set('bookingDate', `${yyyy}-${mm}-${dd}`);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "  const json = pm.response.json();",
+                  "  if (json && Array.isArray(json.slots) && json.slots.length) {",
+                  "    pm.collectionVariables.set('bookingStartAt', json.slots[0]);",
+                  "  }",
+                  "} catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/public/booking/slots?professionalSlug={{professionalSlug}}&serviceId={{serviceId}}&date={{bookingDate}}&tz={{timezone}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["public", "booking", "slots"],
+              "query": [
+                { "key": "professionalSlug", "value": "{{professionalSlug}}" },
+                { "key": "serviceId", "value": "{{serviceId}}" },
+                { "key": "date", "value": "{{bookingDate}}" },
+                { "key": "tz", "value": "{{timezone}}" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create Booking",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "  const json = pm.response.json();",
+                  "  if (json && json.id) pm.collectionVariables.set('bookingId', json.id);",
+                  "} catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"professionalSlug\": \"{{professionalSlug}}\",\n  \"serviceId\": \"{{serviceId}}\",\n  \"startAt\": \"{{bookingStartAt}}\",\n  \"clientName\": \"Cliente Teste\",\n  \"clientPhone\": \"{{clientPhone}}\",\n  \"clientEmail\": \"{{clientEmail}}\",\n  \"notes\": \"Teste via Postman\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/public/bookings", "host": ["{{baseUrl}}"], "path": ["public", "bookings"] }
+          }
+        },
+        {
+          "name": "Client Magic Link (email)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{clientEmail}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/public/client/magic-link", "host": ["{{baseUrl}}"], "path": ["public", "client", "magic-link"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Client (Bearer token)",
+      "item": [
+        {
+          "name": "Bookings List",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{clientAccessToken}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/client/bookings", "host": ["{{baseUrl}}"], "path": ["client", "bookings"] }
+          }
+        },
+        {
+          "name": "Booking Get",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{clientAccessToken}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/client/bookings/{{bookingId}}", "host": ["{{baseUrl}}"], "path": ["client", "bookings", "{{bookingId}}"] }
+          }
+        },
+        {
+          "name": "Cancel Booking",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{clientAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"reason\": \"Cancel via Postman\"\n}" },
+            "url": { "raw": "{{baseUrl}}/client/bookings/{{bookingId}}/cancel", "host": ["{{baseUrl}}"], "path": ["client", "bookings", "{{bookingId}}", "cancel"] }
+          }
+        },
+        {
+          "name": "Reschedule Booking",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{clientAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"startAt\": \"{{bookingStartAt}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/client/bookings/{{bookingId}}/reschedule", "host": ["{{baseUrl}}"], "path": ["client", "bookings", "{{bookingId}}", "reschedule"] }
+          }
+        },
+        {
+          "name": "Create Review (COMPLETED booking only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{clientAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"bookingId\": \"{{bookingId}}\",\n  \"rating\": 5,\n  \"comment\": \"Excelente!\"\n}" },
+            "url": { "raw": "{{baseUrl}}/client/reviews", "host": ["{{baseUrl}}"], "path": ["client", "reviews"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin (Bearer token)",
+      "item": [
+        {
+          "name": "Create Service",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "  const json = pm.response.json();",
+                  "  if (json && json.id) pm.collectionVariables.set('serviceId', json.id);",
+                  "  if (json && json.slug) pm.collectionVariables.set('serviceSlug', json.slug);",
+                  "} catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Massagem Relaxante\",\n  \"description\": \"Sessão relaxante\",\n  \"baseDurationMinutes\": 60\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/admin/services", "host": ["{{baseUrl}}"], "path": ["admin", "services"] }
+          }
+        },
+        {
+          "name": "Update Service",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"description\": \"Atualizado via Postman\"\n}" },
+            "url": { "raw": "{{baseUrl}}/admin/services/{{serviceId}}", "host": ["{{baseUrl}}"], "path": ["admin", "services", "{{serviceId}}"] }
+          }
+        },
+        {
+          "name": "Delete Service (soft)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/admin/services/{{serviceId}}", "host": ["{{baseUrl}}"], "path": ["admin", "services", "{{serviceId}}"] }
+          }
+        },
+        {
+          "name": "Create Professional",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "  const json = pm.response.json();",
+                  "  if (json && json.id) pm.collectionVariables.set('professionalId', json.id);",
+                  "  if (json && json.slug) pm.collectionVariables.set('professionalSlug', json.slug);",
+                  "} catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Profissional Teste\",\n  \"bio\": \"Bio\",\n  \"tags\": [\"relaxante\"],\n  \"whatsappPhone\": \"{{clientPhone}}\",\n  \"instagramUrl\": \"https://instagram.com/\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/admin/professionals", "host": ["{{baseUrl}}"], "path": ["admin", "professionals"] }
+          }
+        },
+        {
+          "name": "Update Professional",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"bio\": \"Atualizado via Postman\"\n}" },
+            "url": { "raw": "{{baseUrl}}/admin/professionals/{{professionalId}}", "host": ["{{baseUrl}}"], "path": ["admin", "professionals", "{{professionalId}}"] }
+          }
+        },
+        {
+          "name": "Deactivate Professional (cancels future bookings + email)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/admin/professionals/{{professionalId}}/deactivate", "host": ["{{baseUrl}}"], "path": ["admin", "professionals", "{{professionalId}}", "deactivate"] }
+          }
+        },
+        {
+          "name": "Activate Professional",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }
+            ],
+            "url": { "raw": "{{baseUrl}}/admin/professionals/{{professionalId}}/activate", "host": ["{{baseUrl}}"], "path": ["admin", "professionals", "{{professionalId}}", "activate"] }
+          }
+        },
+        {
+          "name": "Admin ProfessionalServices List",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/admin/professionals/{{professionalId}}/services",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "professionals", "{{professionalId}}", "services"]
+            }
+          }
+        },
+        {
+          "name": "Create ProfessionalService",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "  const json = pm.response.json();",
+                  "  if (json && json.id) pm.collectionVariables.set('professionalServiceId', json.id);",
+                  "} catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"serviceId\": \"{{serviceId}}\",\n  \"priceCents\": 15000,\n  \"durationMinutes\": 60,\n  \"descriptionOverride\": \"Preço do profissional\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/admin/professionals/{{professionalId}}/services",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "professionals", "{{professionalId}}", "services"]
+            }
+          }
+        },
+        {
+          "name": "Admin Update ProfessionalService",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"priceCents\": 17000,\n  \"isActive\": true\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/admin/professionals/{{professionalId}}/services/{{professionalServiceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "professionals", "{{professionalId}}", "services", "{{professionalServiceId}}"]
+            }
+          }
+        },
+        {
+          "name": "Admin Bookings List",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/admin/bookings?professionalId={{professionalId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["admin", "bookings"],
+              "query": [{ "key": "professionalId", "value": "{{professionalId}}" }]
+            }
+          }
+        },
+        {
+          "name": "Admin Set Booking Status (COMPLETED/NO_SHOW/CANCELED)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"COMPLETED\"\n}" },
+            "url": { "raw": "{{baseUrl}}/admin/bookings/{{bookingId}}/status", "host": ["{{baseUrl}}"], "path": ["admin", "bookings", "{{bookingId}}", "status"] }
+          }
+        },
+        {
+          "name": "Admin Audit List",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/admin/audit?page=1&pageSize=50", "host": ["{{baseUrl}}"], "path": ["admin", "audit"], "query": [{ "key": "page", "value": "1" }, { "key": "pageSize", "value": "50" }] }
+          }
+        }
+      ]
+    },
+	    {
+	      "name": "Professional (Bearer token)",
+	      "item": [
+	        {
+	          "name": "My Services List",
+	          "request": {
+	            "method": "GET",
+	            "header": [{ "key": "Authorization", "value": "Bearer {{professionalAccessToken}}" }],
+	            "url": { "raw": "{{baseUrl}}/professionals/me/services", "host": ["{{baseUrl}}"], "path": ["professionals", "me", "services"] }
+	          }
+	        },
+	        {
+	          "name": "My Services Create",
+	          "request": {
+	            "method": "POST",
+	            "header": [
+	              { "key": "Authorization", "value": "Bearer {{professionalAccessToken}}" },
+	              { "key": "Content-Type", "value": "application/json" }
+	            ],
+	            "body": { "mode": "raw", "raw": "{\n  \"serviceId\": \"{{serviceId}}\",\n  \"priceCents\": 15000,\n  \"durationMinutes\": 60,\n  \"descriptionOverride\": \"Criado pelo profissional\"\n}" },
+	            "url": { "raw": "{{baseUrl}}/professionals/me/services", "host": ["{{baseUrl}}"], "path": ["professionals", "me", "services"] }
+	          }
+	        },
+	        {
+	          "name": "My Services Update",
+	          "request": {
+	            "method": "PATCH",
+	            "header": [
+	              { "key": "Authorization", "value": "Bearer {{professionalAccessToken}}" },
+	              { "key": "Content-Type", "value": "application/json" }
+	            ],
+	            "body": { "mode": "raw", "raw": "{\n  \"priceCents\": 16000,\n  \"isActive\": true\n}" },
+	            "url": { "raw": "{{baseUrl}}/professionals/me/services/{{professionalServiceId}}", "host": ["{{baseUrl}}"], "path": ["professionals", "me", "services", "{{professionalServiceId}}"] }
+	          }
+	        },
+	        {
+	          "name": "Availability Get",
+	          "request": {
+	            "method": "GET",
+	            "header": [{ "key": "Authorization", "value": "Bearer {{professionalAccessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/professionals/me/availability", "host": ["{{baseUrl}}"], "path": ["professionals", "me", "availability"] }
+          }
+        },
+	        {
+	          "name": "Availability Create Rule",
+	          "event": [
+	            {
+	              "listen": "test",
+	              "script": {
+	                "type": "text/javascript",
+	                "exec": [
+	                  "try {",
+	                  "  const json = pm.response.json();",
+	                  "  if (json && json.id) pm.collectionVariables.set('availabilityRuleId', json.id);",
+	                  "} catch (e) {}"
+	                ]
+	              }
+	            }
+	          ],
+	          "request": {
+	            "method": "POST",
+	            "header": [
+	              { "key": "Authorization", "value": "Bearer {{professionalAccessToken}}" },
+	              { "key": "Content-Type", "value": "application/json" }
+            ],
+	            "body": { "mode": "raw", "raw": "{\n  \"weekday\": 1,\n  \"startTime\": \"09:00\",\n  \"endTime\": \"18:00\",\n  \"isActive\": true\n}" },
+	            "url": { "raw": "{{baseUrl}}/professionals/me/availability/rules", "host": ["{{baseUrl}}"], "path": ["professionals", "me", "availability", "rules"] }
+	          }
+	        },
+	        {
+	          "name": "Availability Update Rule",
+	          "request": {
+	            "method": "PATCH",
+	            "header": [
+	              { "key": "Authorization", "value": "Bearer {{professionalAccessToken}}" },
+	              { "key": "Content-Type", "value": "application/json" }
+	            ],
+	            "body": { "mode": "raw", "raw": "{\n  \"startTime\": \"10:00\",\n  \"endTime\": \"18:00\"\n}" },
+	            "url": { "raw": "{{baseUrl}}/professionals/me/availability/rules/{{availabilityRuleId}}", "host": ["{{baseUrl}}"], "path": ["professionals", "me", "availability", "rules", "{{availabilityRuleId}}"] }
+	          }
+	        },
+	        {
+	          "name": "Availability Create Exception (FULL_DAY_OFF)",
+	          "event": [
+	            {
+	              "listen": "test",
+	              "script": {
+	                "type": "text/javascript",
+	                "exec": [
+	                  "try {",
+	                  "  const json = pm.response.json();",
+	                  "  if (json && json.id) pm.collectionVariables.set('availabilityExceptionId', json.id);",
+	                  "} catch (e) {}"
+	                ]
+	              }
+	            }
+	          ],
+	          "request": {
+	            "method": "POST",
+	            "header": [
+	              { "key": "Authorization", "value": "Bearer {{professionalAccessToken}}" },
+	              { "key": "Content-Type", "value": "application/json" }
+	            ],
+	            "body": { "mode": "raw", "raw": "{\n  \"date\": \"{{bookingDate}}\",\n  \"type\": \"FULL_DAY_OFF\"\n}" },
+	            "url": { "raw": "{{baseUrl}}/professionals/me/availability/exceptions", "host": ["{{baseUrl}}"], "path": ["professionals", "me", "availability", "exceptions"] }
+	          }
+	        },
+	        {
+	          "name": "Availability Create Block",
+	          "event": [
+	            {
+	              "listen": "prerequest",
+	              "script": {
+	                "type": "text/javascript",
+	                "exec": [
+	                  "try {",
+	                  "  const startIso = pm.collectionVariables.get('bookingStartAt');",
+	                  "  if (startIso) {",
+	                  "    const start = new Date(startIso);",
+	                  "    const end = new Date(start.getTime() + 60*60*1000);",
+	                  "    pm.collectionVariables.set('blockEndAt', end.toISOString());",
+	                  "  }",
+	                  "} catch (e) {}"
+	                ]
+	              }
+	            },
+	            {
+	              "listen": "test",
+	              "script": {
+	                "type": "text/javascript",
+	                "exec": [
+	                  "try {",
+	                  "  const json = pm.response.json();",
+	                  "  if (json && json.id) pm.collectionVariables.set('manualBlockId', json.id);",
+	                  "} catch (e) {}"
+	                ]
+	              }
+	            }
+	          ],
+	          "request": {
+	            "method": "POST",
+	            "header": [
+	              { "key": "Authorization", "value": "Bearer {{professionalAccessToken}}" },
+	              { "key": "Content-Type", "value": "application/json" }
+	            ],
+	            "body": { "mode": "raw", "raw": "{\n  \"startAt\": \"{{bookingStartAt}}\",\n  \"endAt\": \"{{blockEndAt}}\",\n  \"reason\": \"Bloqueio manual\"\n}" },
+	            "url": { "raw": "{{baseUrl}}/professionals/me/availability/blocks", "host": ["{{baseUrl}}"], "path": ["professionals", "me", "availability", "blocks"] }
+	          }
+	        },
+	        {
+	          "name": "Availability Delete Block",
+	          "request": {
+	            "method": "DELETE",
+	            "header": [{ "key": "Authorization", "value": "Bearer {{professionalAccessToken}}" }],
+	            "url": { "raw": "{{baseUrl}}/professionals/me/availability/blocks/{{manualBlockId}}", "host": ["{{baseUrl}}"], "path": ["professionals", "me", "availability", "blocks", "{{manualBlockId}}"] }
+	          }
+	        },
+	        {
+	          "name": "Professional Bookings List",
+	          "event": [
+	            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const start = new Date(Date.now() - 24*60*60*1000).toISOString();",
+                  "const end = new Date(Date.now() + 7*24*60*60*1000).toISOString();",
+                  "pm.collectionVariables.set('proRangeStartAt', start);",
+                  "pm.collectionVariables.set('proRangeEndAt', end);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{professionalAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/professionals/me/bookings?startAt={{proRangeStartAt}}&endAt={{proRangeEndAt}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["professionals", "me", "bookings"],
+              "query": [
+                { "key": "startAt", "value": "{{proRangeStartAt}}" },
+                { "key": "endAt", "value": "{{proRangeEndAt}}" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Professional Set Booking Status (COMPLETED/NO_SHOW)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{professionalAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"COMPLETED\"\n}" },
+            "url": { "raw": "{{baseUrl}}/professionals/me/bookings/{{bookingId}}/status", "host": ["{{baseUrl}}"], "path": ["professionals", "me", "bookings", "{{bookingId}}", "status"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Payments",
+      "item": [
+        {
+          "name": "Create Payment (bookingId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "  const json = pm.response.json();",
+                  "  if (json && json.payment && json.payment.providerPaymentId) {",
+                  "    pm.collectionVariables.set('providerPaymentId', json.payment.providerPaymentId);",
+                  "  }",
+                  "} catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"bookingId\": \"{{bookingId}}\",\n  \"method\": \"PIX\"\n}" },
+            "url": { "raw": "{{baseUrl}}/public/payments/create", "host": ["{{baseUrl}}"], "path": ["public", "payments", "create"] }
+          }
+        },
+        {
+          "name": "Get Payment Status",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/public/payments/{{bookingId}}", "host": ["{{baseUrl}}"], "path": ["public", "payments", "{{bookingId}}"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Webhooks",
+      "item": [
+        {
+          "name": "Mock Payment PAID",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"evt_mock_{{bookingId}}\",\n  \"providerPaymentId\": \"{{providerPaymentId}}\",\n  \"status\": \"PAID\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/webhooks/payments/mock", "host": ["{{baseUrl}}"], "path": ["webhooks", "payments", "mock"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reviews (public)",
+      "item": [
+        {
+          "name": "List Reviews (by professional slug)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/public/professionals/{{professionalSlug}}/reviews?page=1&pageSize=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["public", "professionals", "{{professionalSlug}}", "reviews"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "pageSize", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Rating Summary (by professional slug)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/public/professionals/{{professionalSlug}}/rating-summary", "host": ["{{baseUrl}}"], "path": ["public", "professionals", "{{professionalSlug}}", "rating-summary"] }
+          }
+        }
+      ]
+    }
+  ]
+}
